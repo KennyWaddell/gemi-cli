@@ -208,6 +208,210 @@ proc limpiar*(s: string): string =
     if (c >= ' ' and c != '\x7f') or c in {'\n', '\t'}:
       result.add c
 
+proc extraerLlave(s: string, pos: int): tuple[ok: bool, contenido: string, sig: int] =
+  if pos >= s.len or s[pos] != '{':
+    return (false, "", pos)
+  var prof = 0
+  var i = pos
+  while i < s.len:
+    if s[i] == '{':
+      inc prof
+    elif s[i] == '}':
+      dec prof
+      if prof == 0:
+        return (true, s[pos + 1 ..< i], i + 1)
+    inc i
+  (false, "", pos)
+
+proc envolverTerminoMath(s: string): string =
+  let t = s.strip()
+  if t.len == 0:
+    return ""
+  for c in t:
+    if c in {' ', '+', '-', '*', '/'}:
+      return "(" & t & ")"
+  t
+
+proc simboloLatex(nombre: string): string =
+  case nombre
+  of "alpha": "α"
+  of "beta": "β"
+  of "gamma": "γ"
+  of "delta": "δ"
+  of "epsilon", "varepsilon": "ε"
+  of "zeta": "ζ"
+  of "eta": "η"
+  of "theta": "θ"
+  of "lambda": "λ"
+  of "mu": "μ"
+  of "nu": "ν"
+  of "xi": "ξ"
+  of "pi": "π"
+  of "rho": "ρ"
+  of "sigma": "σ"
+  of "tau": "τ"
+  of "phi", "varphi": "φ"
+  of "chi": "χ"
+  of "psi": "ψ"
+  of "omega": "ω"
+  of "Gamma": "Γ"
+  of "Delta": "Δ"
+  of "Theta": "Θ"
+  of "Lambda": "Λ"
+  of "Sigma": "Σ"
+  of "Phi": "Φ"
+  of "Psi": "Ψ"
+  of "Omega": "Ω"
+  of "times": "×"
+  of "cdot": "·"
+  of "div": "÷"
+  of "pm": "±"
+  of "mp": "∓"
+  of "infty": "∞"
+  of "to", "rightarrow": "→"
+  of "leftarrow": "←"
+  of "leftrightarrow": "↔"
+  of "Rightarrow", "implies": "⇒"
+  of "Leftrightarrow", "iff": "⇔"
+  of "leq", "le": "≤"
+  of "geq", "ge": "≥"
+  of "neq", "ne": "≠"
+  of "approx": "≈"
+  of "equiv": "≡"
+  of "propto": "∝"
+  of "in": "∈"
+  of "notin": "∉"
+  of "subset": "⊂"
+  of "subseteq": "⊆"
+  of "cup": "∪"
+  of "cap": "∩"
+  of "forall": "∀"
+  of "exists": "∃"
+  of "partial": "∂"
+  of "nabla": "∇"
+  of "sum": "∑"
+  of "prod": "∏"
+  of "int": "∫"
+  of "sqrt": "√"
+  of "degree", "circ": "°"
+  of "dots", "ldots", "cdots": "..."
+  of "lim", "log", "ln", "exp", "sin", "cos", "tan", "max", "min", "sup", "inf", "det", "dim", "mod", "arg", "deg", "gcd": nombre
+  else: ""
+
+proc saltarEspacios(s: string, pos: int): int =
+  result = pos
+  while result < s.len and s[result] in {' ', '\t'}:
+    inc result
+
+proc buscarDolar(s: string, inicio: int): int =
+  var k = inicio
+  while k < s.len:
+    if s[k] == '\\' and k + 1 < s.len:
+      k += 2
+      continue
+    if s[k] == '$':
+      return k
+    inc k
+  -1
+
+proc limpiarLatexSimple(s: string, prof = 0): string =
+  if prof > 8:
+    return s
+  result = newStringOfCap(s.len)
+  var i = 0
+  while i < s.len:
+    let c = s[i]
+    if c == '\\' and i + 1 < s.len:
+      let sig = s[i + 1]
+      if sig == '(' or sig == '[':
+        let cierreStr = if sig == '(': "\\)" else: "\\]"
+        let cierre = s.find(cierreStr, i + 2)
+        if cierre >= 0:
+          result.add limpiarLatexSimple(s[i + 2 ..< cierre].strip(), prof + 1)
+          i = cierre + 2
+          continue
+      if sig in {' ', ',', ';', ':'}:
+        if result.len == 0 or result[^1] != ' ':
+          result.add ' '
+        i += 2
+        continue
+      if sig == '!':
+        i += 2
+        continue
+      if sig in {'{', '}', '$', '%', '&', '#'}:
+        result.add sig
+        i += 2
+        continue
+      if sig == '|':
+        result.add "‖"
+        i += 2
+        continue
+      var j = i + 1
+      while j < s.len and s[j] in {'a'..'z', 'A'..'Z'}:
+        inc j
+      let cmd = s[i + 1 ..< j]
+      if cmd in ["frac", "dfrac", "tfrac"]:
+        let posNum = saltarEspacios(s, j)
+        let num = extraerLlave(s, posNum)
+        if num.ok:
+          let posDen = saltarEspacios(s, num.sig)
+          let den = extraerLlave(s, posDen)
+          if den.ok:
+            let nTxt = envolverTerminoMath(limpiarLatexSimple(num.contenido, prof + 1))
+            let dTxt = envolverTerminoMath(limpiarLatexSimple(den.contenido, prof + 1))
+            result.add((if nTxt.len > 0: nTxt else: "0") & "/" & (if dTxt.len > 0: dTxt else: "1"))
+            i = den.sig
+            continue
+      if cmd in ["text", "mathrm", "mathbf", "mathit", "operatorname"]:
+        let arg = extraerLlave(s, saltarEspacios(s, j))
+        if arg.ok:
+          var contenido = arg.contenido.replace("\\$", "$").replace("\\%", "%").replace("\\&", "&").replace("\\#", "#")
+          if result.len > 0 and result[^1] == ' ' and contenido.len > 0 and contenido[0] == ' ':
+            contenido = contenido.strip(leading = true, trailing = false)
+          result.add contenido
+          i = arg.sig
+          continue
+      if cmd == "sqrt":
+        let arg = extraerLlave(s, saltarEspacios(s, j))
+        if arg.ok:
+          result.add "√" & envolverTerminoMath(limpiarLatexSimple(arg.contenido, prof + 1))
+          i = arg.sig
+          continue
+      if cmd in ["left", "right"] and j < s.len and s[j] in {'(', ')', '[', ']', '|', '.', '\\'}:
+        i = if s[j] == '.': j + 1 else: j
+        continue
+      let sim = simboloLatex(cmd)
+      if sim.len > 0:
+        result.add sim
+        i = j
+        continue
+    elif c in {'_', '^'} and i + 1 < s.len and s[i + 1] == '{':
+      let sub = extraerLlave(s, i + 1)
+      if sub.ok:
+        let subLimpio = limpiarLatexSimple(sub.contenido, prof + 1)
+        let env = envolverTerminoMath(subLimpio)
+        if env.len > 0:
+          result.add c
+          result.add env
+        i = sub.sig
+        continue
+    elif c == '$':
+      if i + 1 < s.len and s[i + 1] == '$':
+        let cierre = s.find("$$", i + 2)
+        if cierre >= 0:
+          result.add limpiarLatexSimple(s[i + 2 ..< cierre].strip(), prof + 1)
+          i = cierre + 2
+          continue
+      else:
+        let cierre = buscarDolar(s, i + 1)
+        let seguidoDigito = cierre >= 0 and cierre + 1 < s.len and s[cierre + 1] in {'0'..'9'}
+        if cierre > i + 1 and s[i + 1] != ' ' and s[cierre - 1] != ' ' and not seguidoDigito:
+          result.add limpiarLatexSimple(s[i + 1 ..< cierre], prof + 1)
+          i = cierre + 1
+          continue
+    result.add c
+    inc i
+
 proc formatearTerminal*(s: string): string =
   let lineas = s.split('\n')
   result = newStringOfCap(s.len)
@@ -226,7 +430,9 @@ proc formatearTerminal*(s: string): string =
     if recortada == "---" or recortada == "***":
       result.add "────────────────────────────────────────"
       continue
-    var l = linea.replace("**", "")
+    if recortada.strip() in ["$$", "\\[", "\\]"]:
+      continue
+    var l = limpiarLatexSimple(linea.replace("**", ""))
     let lRec = l.strip(leading = true, trailing = false)
     if lRec.startsWith("#"):
       var i = 0

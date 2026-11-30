@@ -2,6 +2,8 @@ import std/[httpclient, json, net, os, parseopt, strutils, terminal]
 import gemi_core
 when defined(windows):
   import std/base64
+else:
+  import std/[posix, termios]
 
 const
   versionApp = "1.1.1"
@@ -77,6 +79,8 @@ when defined(windows):
                       stdcall, dynlib: "kernel32", importc: "GetConsoleMode".}
   proc setConsoleMode(hConsoleHandle: int, dwMode: uint32): int32 {.
                       stdcall, dynlib: "kernel32", importc: "SetConsoleMode".}
+  proc getNumberOfConsoleInputEvents(hConsoleInput: int, lpcNumberOfEvents: ptr uint32): int32 {.
+                                     stdcall, dynlib: "kernel32", importc: "GetNumberOfConsoleInputEvents".}
   proc localFree(hMem: pointer): pointer {.stdcall, dynlib: "kernel32", importc: "LocalFree".}
 
   type
@@ -143,10 +147,47 @@ when defined(windows):
     except EOFError, IOError:
       clave = ""
       return false
+  proc hayMasEntradaStdin(): bool =
+    let h = getStdHandle(-10'i32)
+    if h == 0 or h == -1:
+      return false
+    sleep(20)
+    var n: uint32 = 0
+    getNumberOfConsoleInputEvents(h, addr n) != 0 and n > 0'u32
+  proc drenarParcialTTY(): string = ""
 else:
   proc escribirConsola(f: File, s: string) = f.write s
   proc escribirLinea(f: File, s: string) = f.writeLine s
   proc leerLineaConsola(): string = stdin.readLine()
+  proc hayMasEntradaStdin(): bool =
+    var pfd = TPollfd(fd: cint(getFileHandle(stdin)), events: POLLIN, revents: 0)
+    poll(addr pfd, 1, 20) > 0 and (pfd.revents and POLLIN) != 0
+  proc drenarParcialTTY(): string =
+    if not isatty(stdin):
+      return ""
+    let fd = cint(getFileHandle(stdin))
+    var orig: Termios
+    if tcGetAttr(fd, addr orig) != 0:
+      return ""
+    var crudo = orig
+    crudo.c_lflag = crudo.c_lflag and not ICANON
+    crudo.c_cc[VMIN] = '\0'
+    crudo.c_cc[VTIME] = '\0'
+    if tcSetAttr(fd, TCSANOW, addr crudo) != 0:
+      return ""
+    defer:
+      discard tcSetAttr(fd, TCSANOW, addr orig)
+    var buf: array[4096, char]
+    while true:
+      var pfd = TPollfd(fd: fd, events: POLLIN, revents: 0)
+      if poll(addr pfd, 1, 5) <= 0 or (pfd.revents and POLLIN) == 0:
+        break
+      let n = posix.read(fd, addr buf[0], buf.len)
+      if n <= 0:
+        break
+      let ini = result.len
+      result.setLen(ini + int(n))
+      copyMem(addr result[ini], addr buf[0], int(n))
 
 let enEs = detectarEspanol(
   getEnv("LC_ALL"),
@@ -677,6 +718,100 @@ proc responderUnaVez(claveApi, modelo, sistema, rutaImagen, rutaSalida: string,
   if rutaSalida.len > 0:
     guardarArchivoSalida(rutaSalida, limpiar(result))
 
+proc leerBloqueHastaTriple(bloque: var seq[string]) =
+  while true:
+    escribirConsola(stdout, "... ")
+    stdout.flushFile
+    var sig = ""
+    try:
+      sig = leerLineaConsola()
+    except EOFError, IOError:
+      break
+    let sigFin = sig.find("\"\"\"")
+    if sigFin >= 0:
+      let resto = sig[0 ..< sigFin] & sig[sigFin + 3 .. ^1]
+      if resto.strip().len > 0:
+        bloque.add resto
+      break
+    bloque.add sig
+
+proc leerEntradaInteractiva(prompt: string): tuple[texto: string, eof: bool] =
+  while true:
+    escribirConsola(stdout, prompt)
+    stdout.flushFile
+    var linea = ""
+    try:
+      linea = leerLineaConsola()
+    except EOFError, IOError:
+      return ("", true)
+    let rec = linea.strip()
+    let posIni = rec.find("\"\"\"")
+    if posIni >= 0:
+      let antes = rec[0 ..< posIni]
+      let despues = rec[posIni + 3 .. ^1]
+      let posFin = despues.find("\"\"\"")
+      if posFin >= 0:
+        return ((antes & despues[0 ..< posFin] & despues[posFin + 3 .. ^1]).strip(), false)
+      var bloque: seq[string]
+      if (antes & despues).strip().len > 0:
+        bloque.add (antes & despues).strip(leading = false, trailing = true)
+      leerBloqueHastaTriple(bloque)
+      return (bloque.join("\n").strip(), false)
+    var lineas = @[linea]
+    while hayMasEntradaStdin():
+      try:
+        lineas.add leerLineaConsola()
+      except EOFError, IOError:
+        break
+    let cola = drenarParcialTTY()
+    if cola.len > 0:
+      let sinCr = cola.replace("\r\n", "\n").replace("\r", "\n")
+      let partes =
+        if sinCr.endsWith("\n"): sinCr[0 ..< ^1].split('\n')
+        else: sinCr.split('\n')
+      for p in partes:
+        lineas.add p
+    if lineas.len > 1:
+      let unido = lineas.join("\n").strip()
+      if unido.len == 0:
+        continue
+      escribirLinea(stdout, "")
+      escribirLinea(stdout, tr(
+        "[Pegado multilínea: " & $lineas.len & " líneas]",
+        "[Multi-line paste: " & $lineas.len & " lines]"))
+      var volverMenu = false
+      while true:
+        escribirConsola(stdout, tr(
+          "¿Qué haces? [Enter=Enviar / e=Añadir más / n=Cancelar]: ",
+          "Action? [Enter=Send / e=Add more / n=Cancel]: "))
+        stdout.flushFile
+        var resp = ""
+        try:
+          resp = leerLineaConsola().strip().toLowerAscii()
+        except EOFError, IOError:
+          return ("", true)
+        if resp == "" or resp in ["s", "si", "sí", "y", "yes"]:
+          return (unido, false)
+        if resp in ["e", "editar", "a", "edit"]:
+          var bloque = @[unido]
+          escribirLinea(stdout, tr(
+            "Añade más líneas debajo (cierra con \"\"\" en una línea):",
+            "Add more lines below (close with \"\"\" on a line):"))
+          leerBloqueHastaTriple(bloque)
+          return (bloque.join("\n").strip(), false)
+        if resp in ["n", "no", "c", "cancel", "cancelar"]:
+          escribirLinea(stdout, tr("Cancelado.", "Cancelled."))
+          volverMenu = true
+          break
+        escribirLinea(stdout, tr(
+          "Opción no válida. Pulsa Enter, e o n.",
+          "Invalid option. Press Enter, e, or n."))
+      if volverMenu:
+        continue
+    if rec.len == 0:
+      continue
+    return (rec, false)
+
 proc ejecutarChat(claveApi, modeloInicial, sistema, rutaSalida: string,
                   busquedaWeb: bool, partesIniciales: seq[string],
                   textoInicial: string) =
@@ -684,8 +819,8 @@ proc ejecutarChat(claveApi, modeloInicial, sistema, rutaSalida: string,
   var historial: seq[string]
   var modeloActual = modeloInicial
   escribirLinea(stdout, "gemi-cli " & versionApp & " [" & modeloActual & "]" & tr(
-    " — chat en memoria (/save para guardar, exit o Enter vacío para salir)",
-    " — in-memory chat (/save to export, exit or empty Enter to quit)"))
+    " — chat en memoria (\"\"\" multilínea, /save para guardar, exit/salir para terminar)",
+    " — in-memory chat (\"\"\" multi-line, /save to export, exit/quit to finish)"))
   if partesIniciales.len > 0:
     turnos.add ("user", partesIniciales)
     let cuerpo = armarCuerpoChat(turnos, busquedaWeb, sistema)
@@ -700,14 +835,12 @@ proc ejecutarChat(claveApi, modeloInicial, sistema, rutaSalida: string,
     escribirLinea(stdout, "")
 
   while true:
-    escribirConsola(stdout, tr("Tú: ", "You: "))
-    stdout.flushFile
-    var entrada = ""
-    try:
-      entrada = leerLineaConsola().strip()
-    except EOFError, IOError:
+    let (entrada, eof) = leerEntradaInteractiva(tr("Tú: ", "You: "))
+    if eof:
       break
-    if entrada.len == 0 or entrada.toLowerAscii() in ["exit", "quit", "salir", "--exit", "--quit"]:
+    if entrada.len == 0:
+      continue
+    if entrada.toLowerAscii() in ["exit", "quit", "salir", "--exit", "--quit"]:
       break
     if entrada == "/save" or entrada == "/guardar" or
        entrada.startsWith("/save ") or entrada.startsWith("/guardar "):
@@ -854,20 +987,16 @@ proc main() =
         esperarAlSalir = true
         var historialWin: seq[string]
         escribirLinea(stdout, "gemi-cli " & versionApp & tr(
-          " (--help para comandos, /save para guardar, exit o Enter vacío para salir)",
-          " (--help for commands, /save to export, exit or empty Enter to quit)"))
+          " (--help comandos, \"\"\" multilínea, /save guardar, exit salir)",
+          " (--help commands, \"\"\" multi-line, /save export, exit quit)"))
         while true:
-          escribirConsola(stdout, tr(
+          let (entrada, eof) = leerEntradaInteractiva(tr(
             "¿Qué le quieres preguntar a Gemini? ",
             "What would you like to ask Gemini? "))
-          stdout.flushFile
-          var entrada = ""
-          try:
-            entrada = leerLineaConsola().strip()
-          except EOFError, IOError:
-            entrada = ""
-          if entrada.len == 0 or entrada.toLowerAscii() in ["exit", "quit", "salir", "--exit", "--quit"]:
+          if eof or entrada.toLowerAscii() in ["exit", "quit", "salir", "--exit", "--quit"]:
             quit 0
+          if entrada.len == 0:
+            continue
           if entrada == "/save" or entrada == "/guardar" or
              entrada.startsWith("/save ") or entrada.startsWith("/guardar "):
             if historialWin.len == 0:

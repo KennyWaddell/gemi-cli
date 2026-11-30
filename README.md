@@ -26,14 +26,14 @@
 Opening the Gemini web app in a modern browser consumes **600 MB to 900 MB of RAM** in a single tab, while the official `@google/gemini-cli` requires **Node.js 20+**, dropping support for legacy operating systems and adding cold-start overhead on mechanical hard drives (HDD).
 
 **Gemi-CLI (`gemi`)** is a tiny standalone native binary:
-- **Binary size:** ~245 KB on Linux.
+- **Binary size:** ~349 KB on Linux.
 - **Measured RAM usage:** ~10.1 MB for text queries (~25.7 MB when encoding and sending a 7 MB PNG image).
 - **Instant startup:** no browser, no Node.js, no Python runtime.
-- **UNIX pipes & multimodal attachments:** accepts arguments, `stdin` pipes (`cat`, `git diff`, logs), and `-f` file attachments (source code, plain text, `PNG`, `JPG`, `WEBP`, and `PDF`).
+- **UNIX pipes & multimodal attachments:** accepts arguments, `stdin` pipes (`cat`, `git diff`, logs), and `-f` file attachments (source code, plain text, `PNG`, `JPG`, `WEBP`, `PDF`, and audio/video).
 
 | Metric (measured on Intel Celeron N2805, 2 GB DDR3, antiX Linux) | Gemini in Web Browser | `gemini-cli` (Node.js) | **Gemi-CLI (`gemi`)** |
 | :--- | :--- | :--- | :--- |
-| **Disk footprint** | > 300 MB (Browser) | > 120 MB (Node runtime + deps) | **~245 KB** |
+| **Disk footprint** | > 300 MB (Browser) | > 120 MB (Node runtime + deps) | **~349 KB** |
 | **RAM usage (text query)** | 600 MB - 900 MB | 80 MB - 160 MB | **~10.1 MB** |
 | **Runtime dependencies** | Modern browser | Node.js 20+ | **None (libc + OpenSSL only)** |
 | **Privacy** | Web cookies & telemetry | Configurable telemetry | **Zero telemetry (direct REST API)** |
@@ -44,11 +44,11 @@ Opening the Gemini web app in a modern browser consumes **600 MB to 900 MB of RA
 
 - **Secure first-run setup:** if no [Google AI Studio](https://aistudio.google.com/apikey) key is found, `gemi` prompts for it with hidden terminal input (keeping it out of shell history) and saves it to `~/.config/gemi-cli/config` with `0600` permissions on Linux, or encrypted with **Windows DPAPI** (`CryptProtectData`) in `%APPDATA%\gemi-cli\config` on Windows.
 - **Native Windows 7+ support:** UTF-16 console I/O (`WriteConsoleW` / `ReadConsoleW`), automatic OS language detection, bundled `cacert.pem` + OpenSSL 1.1.1k, and a friendly interactive prompt when double-clicked from Explorer.
-- **Optional multi-turn chat (`-i`) & system rules (`-s`):** run `gemi -i` for an in-memory multi-turn conversation (nothing saved to disk) and `-s "..."` to set a persistent `systemInstruction`.
-- **Verified multimodal attachments & File API (`-f`):** attach text/code (up to 1 MB) or `PNG`, `JPG`, `WEBP`, `PDF` (up to 8 MB inline), or seamlessly upload heavy PDFs (`> 8 MB` up to `100 MB`) and audio/video (`MP3`, `WAV`, `OGG`, `M4A`, `FLAC`, `MP4`, `WEBM`) in 1 MB chunks via the Gemini File API (automatically deleted remotely after the query).
+- **Optional multi-turn chat (`-i`) & system rules (`-s`):** run `gemi -i` for an in-memory multi-turn conversation (nothing saved to disk) with `"""` blocks, automatic multi-line paste confirmation (`Enter` to send, `e` to append, `n` to cancel), and `-s "..."` to set a persistent `systemInstruction`.
+- **Verified multimodal attachments & File API (`-f`):** attach text/code (up to 1 MB) or `PNG`, `JPG`, `WEBP`, `PDF` (up to 8 MB inline), or upload heavy PDFs (`> 8 MB` up to `100 MB`) and audio/video (`MP3`, `WAV`, `OGG`, `M4A`, `FLAC`, `MP4`, `WEBM`) in 1 MB chunks via the Gemini File API (automatically deleted remotely after the query).
 - **Model selector & 503/429 fallback:** run `gemi --models` (or `-m` / `--set-model` without a name) to pick from 5 recommended lightweight models (`gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`, `gemini-3.8-flash`, `gemma-4-31b-it`, `gemma-4-26b-a4b-it`); on interactive `HTTP 503`/`429` overload, `gemi` offers switching to another model right away.
 - **Image generation (`--img`):** optional `--img out.png "prompt"` using `gemini-3.1-flash-image` (requires an AI Studio project with `*-image` quota/billing enabled).
-- **Smart terminal word-wrapping:** wraps paragraphs to your terminal width without splitting words mid-line, aligns bullet lists, and preserves code blocks (` ``` `) and file redirections (`>`) untouched.
+- **Smart terminal formatting:** wraps paragraphs to your terminal width without splitting words mid-line, aligns bullet lists, simplifies inline/display LaTeX formulas for plain terminals, and preserves code blocks (` ``` `) and file redirections (`>`) untouched.
 - **Optional real-time web search (`-w` / `--web`):** enables Google Search Grounding on demand for up-to-date answers and prints source URLs at the end (or notifies if no search was triggered), keeping it off by default to preserve low latency and daily quota.
 - **Automatic bilingual CLI:** detects `LC_ALL` / `LC_MESSAGES` / `LANG` to display help, prompts, and errors in Spanish or English by default.
 - **Network resilience:** automatic retries on transient server load (`HTTP 429`, `500`, `503`) and clean 60-second timeout handling.
@@ -165,7 +165,7 @@ gemi -i -s "Explain step by step, short answers"
 
 ## Scope & Known Limitations
 
-To keep the binary around ~245 KB with zero external package dependencies on 2 GB RAM machines, Gemi-CLI makes intentional trade-offs:
+To keep the binary around ~349 KB with zero external package dependencies on 2 GB RAM machines, Gemi-CLI makes intentional trade-offs:
 
 - **BYOK (*Bring Your Own Key*):** no API keys are bundled. You provide your own free or paid key from [Google AI Studio](https://aistudio.google.com/apikey), subject to your Google Cloud project's RPM/RPD rate limits.
 - **Stateless by default (optional in-memory `-i`):** normal commands run independently; `-i` keeps conversation turns in RAM only for the current session and never writes chat history to disk.

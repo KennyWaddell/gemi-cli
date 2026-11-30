@@ -74,6 +74,15 @@ suite "ajustarAncho":
     check "• Primer ítem largo" in fmt
     check "──────────" in fmt
     check "**no tocar**" in fmt
+    check "300,000 km/s" in formatearTerminal("Velocidad $300,000 \\text{ km/s}$ y $10 y $20")
+    check "$10 y $20" in formatearTerminal("Cuesta $10 y $20")
+    check "dx(t)/dt = f(x(t), x(t - τ))" == formatearTerminal("$$\\frac{dx(t)}{dt} = f(x(t), x(t - \\tau))$$")
+    check "τ_min = d/c" == formatearTerminal("$\\tau_{min} = \\frac{d}{c}$")
+    check "c → ∞" == formatearTerminal("c \\to \\infty")
+    check "√(a + b)" == formatearTerminal("\\(\\sqrt{a + b}\\)")
+    check "lim_(d → constante) d/v = 0" == formatearTerminal("$\\lim_{d \\to \\text{constante}} \\frac{d}{v} = 0$")
+    check "$10-$20 y 50%" == formatearTerminal("$10-$20 y 50\\%")
+    check "$5 + x" == formatearTerminal("$\\text {\\$5} + x$")
     let envuelto = ajustarAncho("Error 1060 y arrancar sin cortar", 40)
     check "1060" in envuelto and "arrancar" in envuelto
     let txtWin = formatearSalidaArchivo("### Hola\n**Mundo**", "nota.txt")

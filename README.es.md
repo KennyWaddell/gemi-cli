@@ -10,7 +10,7 @@
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Platform: Linux & Windows](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows-blue.svg)](#requisitos)
-[![Language: Nim 2.x](https://img.shields.io/badge/Built%20with-Nim%202.x-yellow.svg)](#compilacion-desde-el-codigo-fuente)
+[![Language: Nim 2.x](https://img.shields.io/badge/Built%20with-Nim%202.x-yellow.svg)](#compilación-desde-el-código-fuente)
 
 <p align="center">
   <img src="assets/gemi-linux.png" alt="Gemi-CLI en antiX Linux" width="750">
@@ -26,14 +26,14 @@
 Abrir la interfaz web de Gemini en un navegador moderno consume entre **600 MB y 900 MB de RAM** en una sola pestaña, y el cliente oficial `@google/gemini-cli` requiere **Node.js 20+**, dejando fuera sistemas antiguos y penalizando el arranque en discos duros mecánicos (HDD).
 
 **Gemi-CLI (`gemi`)** es un único ejecutable compilado a código máquina nativo:
-- **Peso del binario:** ~245 KB en Linux.
+- **Peso del binario:** ~349 KB en Linux.
 - **Consumo real de RAM:** ~10.1 MB en consultas de texto (~25.7 MB adjuntando una imagen PNG de 7 MB).
 - **Arranque instantáneo:** sin máquinas virtuales, sin Node.js y sin Python.
-- **Tuberías UNIX y soporte multimodal:** recibe texto por argumentos, `stdin` (`cat`, `git diff`, logs) y adjuntos con `-f` (código fuente, texto, `PNG`, `JPG`, `WEBP` y `PDF`).
+- **Tuberías UNIX y soporte multimodal:** recibe texto por argumentos, `stdin` (`cat`, `git diff`, logs) y adjuntos con `-f` (código fuente, texto, `PNG`, `JPG`, `WEBP`, `PDF` y audio/vídeo).
 
 | Métrica (medida en Intel Celeron N2805, 2 GB DDR3, antiX Linux) | Gemini en Navegador Web | `gemini-cli` (Node.js) | **Gemi-CLI (`gemi`)** |
 | :--- | :--- | :--- | :--- |
-| **Tamaño en disco** | > 300 MB (Navegador) | > 120 MB (Runtime Node + deps) | **~245 KB** |
+| **Tamaño en disco** | > 300 MB (Navegador) | > 120 MB (Runtime Node + deps) | **~349 KB** |
 | **Consumo de RAM (consulta de texto)** | 600 MB - 900 MB | 80 MB - 160 MB | **~10.1 MB** |
 | **Dependencias de runtime** | Navegador moderno | Node.js 20+ | **Ninguna (solo libc + OpenSSL)** |
 | **Privacidad** | Cookies y telemetría web | Telemetría configurable | **Cero telemetría (API REST directa)** |
@@ -44,11 +44,11 @@ Abrir la interfaz web de Gemini en un navegador moderno consume entre **600 MB y
 
 - **Configuración segura en el primer uso (*First-run setup*):** si aún no tienes configurada tu clave de [Google AI Studio](https://aistudio.google.com/apikey), `gemi` te la solicita con entrada oculta en consola (sin dejar rastro en el historial) y la guarda en `~/.config/gemi-cli/config` con permisos `0600` en Linux, o cifrada con **Windows DPAPI** (`CryptProtectData`) en `%APPDATA%\gemi-cli\config` en Windows.
 - **Soporte nativo en Windows 7+:** entrada/salida de consola en UTF-16 (`WriteConsoleW` / `ReadConsoleW`), detección automática del idioma del sistema, `cacert.pem` + OpenSSL 1.1.1k incluidos y prompt interactivo al abrir con doble clic desde el Explorador.
-- **Chat multi-turno opcional (`-i`) e instrucción de sistema (`-s`):** usa `gemi -i` para conversar en varios turnos manteniendo el contexto solo en RAM (sin guardar nada en disco) y `-s "..."` para fijar una `systemInstruction`.
+- **Chat multi-turno opcional (`-i`) e instrucción de sistema (`-s`):** usa `gemi -i` para conversar en varios turnos manteniendo el contexto solo en RAM (sin guardar nada en disco), con bloques `"""`, detección automática de pegado multilínea (`Enter` para enviar, `e` para añadir texto, `n` para cancelar) y `-s "..."` para fijar una `systemInstruction`.
 - **Adjuntos multimodales y File API (`-f`):** adjunta código/texto (hasta 1 MB) o `PNG`, `JPG`, `WEBP`, `PDF` (hasta 8 MB inline), y sube automáticamente en bloques de 1 MB PDFs pesados (`> 8 MB` hasta `100 MB`) y audio/vídeo (`MP3`, `WAV`, `OGG`, `M4A`, `FLAC`, `MP4`, `WEBM`) mediante la File API (borrado remoto automático al terminar).
 - **Selector de modelos y respaldo ante `503`/`429`:** ejecuta `gemi --models` (o `-m` / `--set-model` sin nombre) para elegir entre 5 modelos ligeros recomendados (`gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`, `gemini-3.8-flash`, `gemma-4-31b-it`, `gemma-4-26b-a4b-it`); si un modelo se satura (`503`/`429`), te ofrece reintentar con otro al instante.
 - **Generación de imágenes (`--img`):** opción `--img salida.png "prompt"` usando `gemini-3.1-flash-image` (requiere cuota/facturación para modelos `*-image` en AI Studio).
-- **Formato limpio en terminal:** ajusta automáticamente el texto al ancho de tu ventana sin cortar palabras por la mitad, alinea listas y respeta intactos los bloques de código y las redirecciones a archivos (`>`).
+- **Formato limpio en terminal:** ajusta automáticamente el texto al ancho de tu ventana sin cortar palabras por la mitad, alinea listas, simplifica fórmulas LaTeX simples para lectura en terminal y respeta intactos los bloques de código y las redirecciones a archivos (`>`).
 - **Búsqueda web en tiempo real opcional (`-w` / `--web`):** conecta la consulta a Google Search Grounding cuando necesitas datos actuales e imprime las fuentes/URLs al final (o avisa si respondió sin búsqueda), manteniéndolo apagado por defecto para cuidar tu velocidad y tu cuota diaria.
 - **Interfaz bilingüe automática:** detecta `LC_ALL` / `LC_MESSAGES` / `LANG` para mostrar ayuda, avisos y errores en español o en inglés por defecto.
 - **Tolerancia a fallos de red:** reintentos automáticos ante saturación temporal del servidor (`HTTP 429`, `500`, `503`) y corte limpio a los 60 segundos si un modelo no responde.
@@ -95,20 +95,20 @@ Probado de forma nativa en **Windows 7 SP1** (sin capas de compatibilidad) y com
 ## Uso Rápido
 
 ```bash
-# Consulta directa (en la primera ejecucion te pedira pegar tu API key de forma oculta)
-gemi "Explica en dos lineas que es una llamada al sistema (syscall)"
+# Consulta directa (en la primera ejecución te pedirá pegar tu API key de forma oculta)
+gemi "Explica en dos líneas qué es una llamada al sistema (syscall)"
 
-# Analizar salida de comandos por tuberia (pipe)
-uname -a | gemi "¿Que arquitectura y kernel tengo?"
-git diff | gemi "Revisa si hay algun bug en estos cambios"
+# Analizar salida de comandos por tubería (pipe)
+uname -a | gemi "¿Qué arquitectura y kernel tengo?"
+git diff | gemi "Revisa si hay algún bug en estos cambios"
 
-# Adjuntar codigo, imagenes o PDFs (puedes repetir -f varias veces)
+# Adjuntar código, imágenes o PDFs (puedes repetir -f varias veces)
 gemi -f main.c "¿Hay alguna fuga de memoria en este archivo?"
-gemi -f captura_error.png "¿Que significa este error y como lo corrijo?"
+gemi -f captura_error.png "¿Qué significa este error y cómo lo corrijo?"
 gemi -f manual.pdf "Resume los puntos clave en 5 viñetas"
 
 # Consulta con acceso a Internet en tiempo real (Google Search)
-gemi -w "¿Cual es la ultima version estable del kernel Linux publicada hoy?"
+gemi -w "¿Cuál es la última versión estable del kernel Linux publicada hoy?"
 
 # Elegir otro modelo de Gemini
 gemi -m gemini-2.5-flash "Hola"
@@ -165,7 +165,7 @@ gemi -i -s "Explica paso a paso con respuestas cortas"
 
 ## Alcance y Limitaciones Conocidas
 
-Para mantener el ejecutable en ~245 KB, sin dependencias externas y apto para PCs con 2 GB de RAM, Gemi-CLI aplica decisiones de diseño deliberadas:
+Para mantener el ejecutable en ~349 KB, sin dependencias externas y apto para PCs con 2 GB de RAM, Gemi-CLI aplica decisiones de diseño deliberadas:
 
 - **Modelo BYOK (*Bring Your Own Key*):** no incluye claves preconfiguradas. Requiere tu propia clave gratuita o de pago de [Google AI Studio](https://aistudio.google.com/apikey) y está sujeto a los límites de peticiones (RPM/RPD) de tu proyecto en Google Cloud.
 - **Sin historial en disco (modo `-i` opcional en RAM):** las consultas normales son independientes; `-i` conserva los turnos solo en memoria durante la sesión y nunca guarda historiales en disco.
@@ -179,8 +179,8 @@ Para mantener el ejecutable en ~245 KB, sin dependencias externas y apto para PC
 
 ```bash
 ./build.sh          # Compila el binario de Linux (./gemi)
-./build.sh test     # Ejecuta la suite de pruebas unitarias
-./build.sh win      # Compilacion cruzada a Windows x86_64 (windows/gemi.exe, requiere mingw-w64)
+./build.sh test     # Ejecuta la suite de pruebas unitarias y de pipe
+./build.sh win      # Compilación cruzada a Windows x86_64 (windows/gemi.exe, requiere mingw-w64)
 ```
 
 ---
