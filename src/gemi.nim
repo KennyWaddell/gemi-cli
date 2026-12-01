@@ -706,8 +706,8 @@ proc mostrarRespuesta(respuestaBruta: string, busquedaWeb: bool,
     let cols = terminalWidth()
     let ancho = if cols > 8: cols - 4 else: 74
     let formateado = ajustarAncho(formatearTerminal(limpio), ancho)
+    escribirLinea(stdout, "")
     when not defined(windows):
-      escribirLinea(stdout, "")
       if getEnv("NO_COLOR").len == 0:
         escribirLinea(stdout, estilizarAnsi(formateado))
       else:
