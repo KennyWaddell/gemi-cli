@@ -138,6 +138,20 @@ proc armarCuerpo*(partes: openArray[string], busquedaWeb = false, sistema = "",
 proc modeloValido*(m: string): bool =
   m.len in 1 .. 64 and m.allCharsInSet({'a' .. 'z', 'A' .. 'Z', '0' .. '9', '.', '-', '_'})
 
+proc normalizarOpcionesM*(opts: openArray[string]): seq[string] =
+  ## Evita que `gemi -m "pregunta"` o `gemi -m -v` trague el siguiente token como nombre de modelo.
+  var i = 0
+  while i < opts.len:
+    let a = opts[i]
+    if a in ["-m", "--model"] and i + 1 < opts.len:
+      let sig = opts[i + 1]
+      if sig.startsWith("-") or not (modeloValido(sig) and '-' in sig):
+        result.add a & "="
+        inc i
+        continue
+    result.add a
+    inc i
+
 proc limpiarClave*(k: string): string =
   k.strip(chars = {' ', '\t', '\r', '\n', '"', '\''})
 
@@ -169,6 +183,19 @@ proc separarArgs*(params: openArray[string]): tuple[opciones, literales: seq[str
       result.literales.add p
     else:
       result.opciones.add p
+
+proc extraerAtajoGuardar*(palabras: var seq[string], rutaSalida: var string): bool =
+  ## Detecta `/save [ruta]` o `/guardar [ruta]` al final de los argumentos CLI.
+  if rutaSalida.len > 0:
+    return false
+  if palabras.len >= 2 and palabras[^2] in ["/save", "/guardar"]:
+    rutaSalida = palabras[^1]
+    palabras.setLen(palabras.len - 2)
+    return false
+  if palabras.len >= 1 and palabras[^1] in ["/save", "/guardar"]:
+    palabras.setLen(palabras.len - 1)
+    return true
+  false
 
 proc valorConfig*(linea, nombre: string): string =
   let l = linea.strip()
@@ -362,7 +389,7 @@ proc limpiarLatexSimple(s: string, prof = 0): string =
             result.add((if nTxt.len > 0: nTxt else: "0") & "/" & (if dTxt.len > 0: dTxt else: "1"))
             i = den.sig
             continue
-      if cmd in ["text", "mathrm", "mathbf", "mathit", "operatorname"]:
+      if cmd in ["text", "mathrm", "mathbf", "mathit", "operatorname", "textbf", "textit"]:
         let arg = extraerLlave(s, saltarEspacios(s, j))
         if arg.ok:
           var contenido = arg.contenido.replace("\\$", "$").replace("\\%", "%").replace("\\&", "&").replace("\\#", "#")
@@ -446,6 +473,43 @@ proc formatearTerminal*(s: string): string =
       result.add l[0 ..< sangria] & "• " & lRec[2 .. ^1].strip(leading = true, trailing = false)
     else:
       result.add l
+
+proc estilizarAnsi*(s: string): string =
+  ## Aplica estilos ANSI suaves tras ajustar el ancho (solo para TTY POSIX).
+  let lineas = s.split('\n')
+  result = newStringOfCap(s.len + lineas.len * 8)
+  var enCodigo = false
+  for idx, linea in lineas:
+    if idx > 0:
+      result.add '\n'
+    let rec = linea.strip(leading = true, trailing = false)
+    if rec.startsWith("```"):
+      enCodigo = not enCodigo
+      result.add "\x1b[90m" & linea & "\x1b[0m"
+      continue
+    if enCodigo:
+      result.add "\x1b[36m" & linea & "\x1b[0m"
+      continue
+    if rec == "────────────────────────────────────────":
+      result.add "\x1b[90m" & linea & "\x1b[0m"
+      continue
+    var l = linea
+    if rec.startsWith("• "):
+      let sangria = linea.len - rec.len
+      l = linea[0 ..< sangria] & "\x1b[36m•\x1b[0m " & rec[4 .. ^1]
+    var pos = 0
+    while pos < l.len:
+      let ini = l.find('`', pos)
+      if ini < 0:
+        result.add l[pos .. ^1]
+        break
+      let fin = l.find('`', ini + 1)
+      if fin < 0:
+        result.add l[pos .. ^1]
+        break
+      result.add l[pos ..< ini]
+      result.add "\x1b[36m" & l[ini .. fin] & "\x1b[0m"
+      pos = fin + 1
 
 proc formatearSalidaArchivo*(contenido, ruta: string): string =
   if splitFile(ruta).ext.toLowerAscii() == ".txt":
@@ -566,3 +630,11 @@ proc mensajeError*(cuerpo: string): string =
     discard
   if result.len > 200:
     result.setLen 200
+
+proc nombreAdjuntoCorto*(ruta: string): string =
+  ## Devuelve solo el nombre sin ruta, acortando bases > 24 runas a `ini...fin.ext`.
+  let (_, base, ext) = splitFile(ruta)
+  let runas = base.toRunes
+  if runas.len <= 24:
+    return base & ext
+  $runas[0 ..< 6] & "..." & $runas[^6 .. ^1] & ext

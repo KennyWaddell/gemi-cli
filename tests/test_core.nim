@@ -27,6 +27,17 @@ suite "separarArgs y config":
     let (o, l) = separarArgs(["-m", "gemini-3.5-flash-lite", "--", "-O2", "vs", "-O3"])
     check o == @["-m", "gemini-3.5-flash-lite"]
     check l == @["-O2", "vs", "-O3"]
+    check normalizarOpcionesM(["-m", "hola mundo"]) == @["-m=", "hola mundo"]
+    check normalizarOpcionesM(["-m", "-v"]) == @["-m=", "-v"]
+    check normalizarOpcionesM(["-m", "gemini-2.5-flash", "hola"]) == @["-m", "gemini-2.5-flash", "hola"]
+    var pal = @["oye", "/guardar", "texto.txt"]
+    var ruta = ""
+    check not extraerAtajoGuardar(pal, ruta)
+    check ruta == "texto.txt" and pal == @["oye"]
+    var pal2 = @["oye", "/save"]
+    var ruta2 = ""
+    check extraerAtajoGuardar(pal2, ruta2)
+    check ruta2 == "" and pal2 == @["oye"]
   test "valorConfig lee con comillas y espacios":
     check valorConfig("  GEMINI_API_KEY=\"abc\" ", "GEMINI_API_KEY") == "abc"
     check valorConfig("OTRA=1", "GEMINI_API_KEY") == ""
@@ -83,12 +94,18 @@ suite "ajustarAncho":
     check "lim_(d → constante) d/v = 0" == formatearTerminal("$\\lim_{d \\to \\text{constante}} \\frac{d}{v} = 0$")
     check "$10-$20 y 50%" == formatearTerminal("$10-$20 y 50\\%")
     check "$5 + x" == formatearTerminal("$\\text {\\$5} + x$")
+    check "89 Mbps (nota)" == formatearTerminal("\\textbf{89 Mbps} (\\textit{nota})")
+    check nombreAdjuntoCorto("/home/user/olae.png") == "olae.png"
+    check nombreAdjuntoCorto("/home/user/920959282_122282281034132105_6826514958422085622_n.jpg") == "920959...5622_n.jpg"
     let envuelto = ajustarAncho("Error 1060 y arrancar sin cortar", 40)
     check "1060" in envuelto and "arrancar" in envuelto
     let txtWin = formatearSalidaArchivo("### Hola\n**Mundo**", "nota.txt")
     check "\r\n" in txtWin and "###" notin txtWin and "**" notin txtWin
     let mdKeep = formatearSalidaArchivo("### Hola\n**Mundo**", "nota.md")
     check mdKeep == "### Hola\n**Mundo**"
+    let ansi = estilizarAnsi("• Punto con `codigo`\n──────────")
+    check "\x1b[36m•\x1b[0m" in ansi and "\x1b[36m`codigo`\x1b[0m" in ansi
+    check "\x1b[" notin formatearSalidaArchivo("* Punto con `codigo`", "nota.txt")
 
 suite "extraerTexto":
   test "une varias partes":

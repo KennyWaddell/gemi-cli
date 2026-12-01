@@ -1,5 +1,5 @@
 ================================================================================
-gemi-cli v1.1.1 (Windows x64 Portable)
+gemi-cli v1.1.2 (Windows x64 Portable)
 Lightweight Gemini CLI for modest hardware (Windows 7 SP1 / 8.1 / 10 / 11)
 ================================================================================
 

@@ -44,7 +44,7 @@ Opening the Gemini web app in a modern browser consumes **600 MB to 900 MB of RA
 
 - **Secure first-run setup:** if no [Google AI Studio](https://aistudio.google.com/apikey) key is found, `gemi` prompts for it with hidden terminal input (keeping it out of shell history) and saves it to `~/.config/gemi-cli/config` with `0600` permissions on Linux, or encrypted with **Windows DPAPI** (`CryptProtectData`) in `%APPDATA%\gemi-cli\config` on Windows.
 - **Native Windows 7+ support:** UTF-16 console I/O (`WriteConsoleW` / `ReadConsoleW`), automatic OS language detection, bundled `cacert.pem` + OpenSSL 1.1.1k, and a friendly interactive prompt when double-clicked from Explorer.
-- **Optional multi-turn chat (`-i`) & system rules (`-s`):** run `gemi -i` for an in-memory multi-turn conversation (nothing saved to disk) with `"""` blocks, automatic multi-line paste confirmation (`Enter` to send, `e` to append, `n` to cancel), and `-s "..."` to set a persistent `systemInstruction`.
+- **Optional multi-turn chat (`-i`) & system rules (`-s`):** run `gemi -i` (even after a `|` pipe) for an in-memory multi-turn conversation with `/model`, `/web`, `/file`, `/clear`, `/save`, `"""` blocks, multi-line paste confirmation (`Enter`/`e`/`n`), and `-s "..."` for a persistent `systemInstruction`.
 - **Verified multimodal attachments & File API (`-f`):** attach text/code (up to 1 MB) or `PNG`, `JPG`, `WEBP`, `PDF` (up to 8 MB inline), or upload heavy PDFs (`> 8 MB` up to `100 MB`) and audio/video (`MP3`, `WAV`, `OGG`, `M4A`, `FLAC`, `MP4`, `WEBM`) in 1 MB chunks via the Gemini File API (automatically deleted remotely after the query).
 - **Model selector & 503/429 fallback:** run `gemi --models` (or `-m` / `--set-model` without a name) to pick from 5 recommended lightweight models (`gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`, `gemini-3.8-flash`, `gemma-4-31b-it`, `gemma-4-26b-a4b-it`); on interactive `HTTP 503`/`429` overload, `gemi` offers switching to another model right away.
 - **Image generation (`--img`):** optional `--img out.png "prompt"` using `gemini-3.1-flash-image` (requires an AI Studio project with `*-image` quota/billing enabled).
@@ -82,7 +82,7 @@ To uninstall:
 
 Tested natively on **Windows 7 SP1** (without compatibility wrappers) and compatible with **Windows 8.1, 10 (LTSB/LTSC), and 11**.
 
-1. Download `gemi-cli-v1.1.1-win64.zip` from [GitHub Releases](https://github.com/KennyWaddell/gemi-cli/releases) and verify its checksum against `SHA256.txt`.
+1. Download `gemi-cli-v1.1.2-win64.zip` from [GitHub Releases](https://github.com/KennyWaddell/gemi-cli/releases) and verify its checksum against `SHA256.txt`.
 2. Extract the `Gemi-CLI Windows` folder (keep `gemi.exe`, `cacert.pem`, `libcrypto-1_1-x64.dll`, and `libssl-1_1-x64.dll` together).
 3. **Double-click `gemi.exe`** to ask questions directly (supports `--help`, `--set-key`, `--set-model`, and `exit`/`quit` to close), **or** open `cmd.exe` / PowerShell:
    ```cmd
