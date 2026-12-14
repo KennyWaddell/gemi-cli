@@ -10,3 +10,4 @@ gemi.cfg
 *.tmp
 .env
 *.key
+AGENTS.md
