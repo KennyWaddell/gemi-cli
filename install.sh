@@ -10,8 +10,7 @@ if [ ! -x "$APP_DIR/gemi" ]; then
 fi
 
 mkdir -p "$BIN_DIR"
-cp "$APP_DIR/gemi" "$BIN_DIR/gemi"
-chmod 755 "$BIN_DIR/gemi"
+install -m 755 "$APP_DIR/gemi" "$BIN_DIR/gemi"
 
 echo "Instalado correctamente en $BIN_DIR/gemi"
 if [[ ":$PATH:" != *":$BIN_DIR:"* ]]; then

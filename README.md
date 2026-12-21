@@ -26,14 +26,14 @@
 Opening the Gemini web app in a modern browser consumes **600 MB to 900 MB of RAM** in a single tab, while the official `@google/gemini-cli` requires **Node.js 20+**, dropping support for legacy operating systems and adding cold-start overhead on mechanical hard drives (HDD).
 
 **Gemi-CLI (`gemi`)** is a tiny standalone native binary:
-- **Binary size:** ~349 KB on Linux.
+- **Binary size:** ~385 KB on Linux.
 - **Measured RAM usage:** ~10.1 MB for text queries (~25.7 MB when encoding and sending a 7 MB PNG image).
 - **Instant startup:** no browser, no Node.js, no Python runtime.
 - **UNIX pipes & multimodal attachments:** accepts arguments, `stdin` pipes (`cat`, `git diff`, logs), and `-f` file attachments (source code, plain text, `PNG`, `JPG`, `WEBP`, `PDF`, and audio/video).
 
 | Metric (measured on Intel Celeron N2805, 2 GB DDR3, antiX Linux) | Gemini in Web Browser | `gemini-cli` (Node.js) | **Gemi-CLI (`gemi`)** |
 | :--- | :--- | :--- | :--- |
-| **Disk footprint** | > 300 MB (Browser) | > 120 MB (Node runtime + deps) | **~349 KB** |
+| **Disk footprint** | > 300 MB (Browser) | > 120 MB (Node runtime + deps) | **~385 KB** |
 | **RAM usage (text query)** | 600 MB - 900 MB | 80 MB - 160 MB | **~10.1 MB** |
 | **Runtime dependencies** | Modern browser | Node.js 20+ | **None (libc + OpenSSL only)** |
 | **Privacy** | Web cookies & telemetry | Configurable telemetry | **Zero telemetry (direct REST API)** |
@@ -82,7 +82,7 @@ To uninstall:
 
 Tested natively on **Windows 7 SP1** (without compatibility wrappers) and compatible with **Windows 8.1, 10 (LTSB/LTSC), and 11**.
 
-1. Download `gemi-cli-v1.1.2-win64.zip` from [GitHub Releases](https://github.com/KennyWaddell/gemi-cli/releases) and verify its checksum against `SHA256.txt`.
+1. Download `gemi-cli-v1.1.3-win64.zip` from [GitHub Releases](https://github.com/KennyWaddell/gemi-cli/releases) and verify its checksum against `SHA256.txt`.
 2. Extract the `Gemi-CLI Windows` folder (keep `gemi.exe`, `cacert.pem`, `libcrypto-1_1-x64.dll`, and `libssl-1_1-x64.dll` together).
 3. **Double-click `gemi.exe`** to ask questions directly (supports `--help`, `--set-key`, `--set-model`, and `exit`/`quit` to close), **or** open `cmd.exe` / PowerShell:
    ```cmd
@@ -165,7 +165,7 @@ gemi -i -s "Explain step by step, short answers"
 
 ## Scope & Known Limitations
 
-To keep the binary around ~349 KB with zero external package dependencies on 2 GB RAM machines, Gemi-CLI makes intentional trade-offs:
+To keep the binary around ~385 KB with zero external package dependencies on 2 GB RAM machines, Gemi-CLI makes intentional trade-offs:
 
 - **BYOK (*Bring Your Own Key*):** no API keys are bundled. You provide your own free or paid key from [Google AI Studio](https://aistudio.google.com/apikey), subject to your Google Cloud project's RPM/RPD rate limits.
 - **Stateless by default (optional in-memory `-i`):** normal commands run independently; `-i` keeps conversation turns in RAM only for the current session and never writes chat history to disk.

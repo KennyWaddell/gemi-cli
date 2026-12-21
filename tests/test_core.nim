@@ -30,6 +30,9 @@ suite "separarArgs y config":
     check normalizarOpcionesM(["-m", "hola mundo"]) == @["-m=", "hola mundo"]
     check normalizarOpcionesM(["-m", "-v"]) == @["-m=", "-v"]
     check normalizarOpcionesM(["-m", "gemini-2.5-flash", "hola"]) == @["-m", "gemini-2.5-flash", "hola"]
+    check normalizarOpcionesM(["-s", "-m", "hola"]) == @["-s", "-m", "hola"]
+    check normalizarOpcionesM(["-f", "-m", "hola"]) == @["-f", "-m", "hola"]
+    check normalizarOpcionesM(["-o", "-m", "hola"]) == @["-o", "-m", "hola"]
     var pal = @["oye", "/guardar", "texto.txt"]
     var ruta = ""
     check not extraerAtajoGuardar(pal, ruta)
@@ -38,6 +41,10 @@ suite "separarArgs y config":
     var ruta2 = ""
     check extraerAtajoGuardar(pal2, ruta2)
     check ruta2 == "" and pal2 == @["oye"]
+    var pal3 = @["oye", "/GUARDAR", "mayus.txt"]
+    var ruta3 = ""
+    check not extraerAtajoGuardar(pal3, ruta3)
+    check ruta3 == "mayus.txt" and pal3 == @["oye"]
   test "valorConfig lee con comillas y espacios":
     check valorConfig("  GEMINI_API_KEY=\"abc\" ", "GEMINI_API_KEY") == "abc"
     check valorConfig("OTRA=1", "GEMINI_API_KEY") == ""
@@ -95,6 +102,10 @@ suite "ajustarAncho":
     check "$10-$20 y 50%" == formatearTerminal("$10-$20 y 50\\%")
     check "$5 + x" == formatearTerminal("$\\text {\\$5} + x$")
     check "89 Mbps (nota)" == formatearTerminal("\\textbf{89 Mbps} (\\textit{nota})")
+    check "89 Mbps ≈ 11 MB/s" == formatearTerminal("\\textbf{89 Mbps \\approx 11 MB/s}")
+    check "Usa `2 ** 10` y `echo $a$b` con negrita" ==
+      formatearTerminal("Usa `2 ** 10` y `echo $a$b` con **negrita**")
+    check "Doble ``a ` b`` ok" == formatearTerminal("Doble ``a ` b`` **ok**")
     check nombreAdjuntoCorto("/home/user/olae.png") == "olae.png"
     check nombreAdjuntoCorto("/home/user/920959282_122282281034132105_6826514958422085622_n.jpg") == "920959...5622_n.jpg"
     let envuelto = ajustarAncho("Error 1060 y arrancar sin cortar", 40)
@@ -103,8 +114,9 @@ suite "ajustarAncho":
     check "\r\n" in txtWin and "###" notin txtWin and "**" notin txtWin
     let mdKeep = formatearSalidaArchivo("### Hola\n**Mundo**", "nota.md")
     check mdKeep == "### Hola\n**Mundo**"
-    let ansi = estilizarAnsi("• Punto con `codigo`\n──────────")
+    let ansi = estilizarAnsi("• Punto con `codigo` y ``a ` b``\n──────────")
     check "\x1b[36m•\x1b[0m" in ansi and "\x1b[36m`codigo`\x1b[0m" in ansi
+    check "\x1b[36m``a ` b``\x1b[0m" in ansi
     check "\x1b[" notin formatearSalidaArchivo("* Punto con `codigo`", "nota.txt")
 
 suite "extraerTexto":
@@ -216,6 +228,9 @@ suite "mensajeError e idioma y fuentes":
     check mensajeError("""{"error":{"message":"fallo"}}""") == "fallo"
     check mensajeError("no json") == ""
     check mensajeError("{\"error\":{\"message\":\"" & "x".repeat(500) & "\"}}").len == 200
+    let corte = recortarUtf8("áéíóú", 3)
+    check corte == "á"
+    check mensajeError("{\"error\":{\"message\":\"" & "x".repeat(199) & "éfin\"}}").len == 199
   test "detectarEspanol usa inglés por defecto":
     check detectarEspanol("", "", "es_VE.UTF-8")
     check detectarEspanol("es_ES.UTF-8", "", "en_US.UTF-8")

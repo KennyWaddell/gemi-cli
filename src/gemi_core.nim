@@ -143,6 +143,14 @@ proc normalizarOpcionesM*(opts: openArray[string]): seq[string] =
   var i = 0
   while i < opts.len:
     let a = opts[i]
+    if a in ["-s", "--system", "-f", "--file", "-o", "--out", "--img", "--set-model"]:
+      result.add a
+      if i + 1 < opts.len:
+        result.add opts[i + 1]
+        i += 2
+      else:
+        inc i
+      continue
     if a in ["-m", "--model"] and i + 1 < opts.len:
       let sig = opts[i + 1]
       if sig.startsWith("-") or not (modeloValido(sig) and '-' in sig):
@@ -188,11 +196,11 @@ proc extraerAtajoGuardar*(palabras: var seq[string], rutaSalida: var string): bo
   ## Detecta `/save [ruta]` o `/guardar [ruta]` al final de los argumentos CLI.
   if rutaSalida.len > 0:
     return false
-  if palabras.len >= 2 and palabras[^2] in ["/save", "/guardar"]:
+  if palabras.len >= 2 and palabras[^2].toLowerAscii() in ["/save", "/guardar"]:
     rutaSalida = palabras[^1]
     palabras.setLen(palabras.len - 2)
     return false
-  if palabras.len >= 1 and palabras[^1] in ["/save", "/guardar"]:
+  if palabras.len >= 1 and palabras[^1].toLowerAscii() in ["/save", "/guardar"]:
     palabras.setLen(palabras.len - 1)
     return true
   false
@@ -228,6 +236,15 @@ proc detectarEspanol*(lcAll, lcMsg, lang: string, porDefecto = false): bool =
     if s.len > 0 and s != "c" and s != "posix":
       return s.startsWith("es")
   porDefecto
+
+proc recortarUtf8*(s: string, maxBytes: int): string =
+  ## Recorta una cadena sin partir secuencias UTF-8 multibyte.
+  if s.len <= maxBytes:
+    return s
+  var fin = maxBytes
+  while fin > 0 and (ord(s[fin]) and 0xC0) == 0x80:
+    dec fin
+  s[0 ..< fin]
 
 proc limpiar*(s: string): string =
   result = newStringOfCap(s.len)
@@ -392,7 +409,11 @@ proc limpiarLatexSimple(s: string, prof = 0): string =
       if cmd in ["text", "mathrm", "mathbf", "mathit", "operatorname", "textbf", "textit"]:
         let arg = extraerLlave(s, saltarEspacios(s, j))
         if arg.ok:
-          var contenido = arg.contenido.replace("\\$", "$").replace("\\%", "%").replace("\\&", "&").replace("\\#", "#")
+          var contenido =
+            if cmd == "text":
+              arg.contenido.replace("\\$", "$").replace("\\%", "%").replace("\\&", "&").replace("\\#", "#")
+            else:
+              limpiarLatexSimple(arg.contenido, prof + 1)
           if result.len > 0 and result[^1] == ' ' and contenido.len > 0 and contenido[0] == ' ':
             contenido = contenido.strip(leading = true, trailing = false)
           result.add contenido
@@ -439,6 +460,27 @@ proc limpiarLatexSimple(s: string, prof = 0): string =
     result.add c
     inc i
 
+proc limpiarProsaFueraCodigoInline(linea: string): string =
+  ## Aplica limpieza de negrita y LaTeX solo fuera de tramos con backticks inline.
+  result = newStringOfCap(linea.len)
+  var pos = 0
+  while pos < linea.len:
+    let ini = linea.find('`', pos)
+    if ini < 0:
+      result.add limpiarLatexSimple(linea[pos .. ^1].replace("**", ""))
+      break
+    var ticks = 0
+    while ini + ticks < linea.len and linea[ini + ticks] == '`':
+      inc ticks
+    let delimitador = repeat('`', ticks)
+    let fin = linea.find(delimitador, ini + ticks)
+    if fin < 0:
+      result.add limpiarLatexSimple(linea[pos .. ^1].replace("**", ""))
+      break
+    result.add limpiarLatexSimple(linea[pos ..< ini].replace("**", ""))
+    result.add linea[ini ..< fin + ticks]
+    pos = fin + ticks
+
 proc formatearTerminal*(s: string): string =
   let lineas = s.split('\n')
   result = newStringOfCap(s.len)
@@ -459,7 +501,7 @@ proc formatearTerminal*(s: string): string =
       continue
     if recortada.strip() in ["$$", "\\[", "\\]"]:
       continue
-    var l = limpiarLatexSimple(linea.replace("**", ""))
+    var l = limpiarProsaFueraCodigoInline(linea)
     let lRec = l.strip(leading = true, trailing = false)
     if lRec.startsWith("#"):
       var i = 0
@@ -503,13 +545,17 @@ proc estilizarAnsi*(s: string): string =
       if ini < 0:
         result.add l[pos .. ^1]
         break
-      let fin = l.find('`', ini + 1)
+      var ticks = 0
+      while ini + ticks < l.len and l[ini + ticks] == '`':
+        inc ticks
+      let delimitador = repeat('`', ticks)
+      let fin = l.find(delimitador, ini + ticks)
       if fin < 0:
         result.add l[pos .. ^1]
         break
       result.add l[pos ..< ini]
-      result.add "\x1b[36m" & l[ini .. fin] & "\x1b[0m"
-      pos = fin + 1
+      result.add "\x1b[36m" & l[ini ..< fin + ticks] & "\x1b[0m"
+      pos = fin + ticks
 
 proc formatearSalidaArchivo*(contenido, ruta: string): string =
   if splitFile(ruta).ext.toLowerAscii() == ".txt":
@@ -628,8 +674,7 @@ proc mensajeError*(cuerpo: string): string =
     result = parseJson(cuerpo){"error"}{"message"}.getStr()
   except JsonParsingError, ValueError:
     discard
-  if result.len > 200:
-    result.setLen 200
+  result = recortarUtf8(result, 200)
 
 proc nombreAdjuntoCorto*(ruta: string): string =
   ## Devuelve solo el nombre sin ruta, acortando bases > 24 runas a `ini...fin.ext`.

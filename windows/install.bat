@@ -17,6 +17,7 @@ powershell -NoProfile -Command ^
   "$parts = $p -split ';' | Where-Object { $_ -ne '' };" ^
   "if ($parts -contains $d) { Write-Host 'Already in PATH / Ya estaba en el PATH.' }" ^
   "else { $new = ($parts + $d) -join ';'; [Environment]::SetEnvironmentVariable('Path', $new, 'User'); Write-Host 'Done! Reopen cmd.exe to use gemi from anywhere. / Listo! Reabre cmd.exe para usar gemi desde cualquier ruta.' }"
+if errorlevel 1 echo Error updating PATH / Error al actualizar el PATH.
 
 echo.
 pause

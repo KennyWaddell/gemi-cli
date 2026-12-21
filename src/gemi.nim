@@ -1,4 +1,4 @@
-import std/[httpclient, json, net, os, parseopt, strutils, terminal]
+import std/[httpclient, json, net, os, parseopt, strutils, terminal, unicode]
 import gemi_core
 when defined(windows):
   import std/base64
@@ -6,7 +6,7 @@ else:
   import std/[posix, termios]
 
 const
-  versionApp = "1.1.2"
+  versionApp = "1.1.3"
   modeloPorDefecto = "gemini-3.5-flash-lite"
   modeloImagenPorDefecto = "gemini-3.1-flash-image"
   modelosRecomendados = [
@@ -81,8 +81,21 @@ when defined(windows):
                       stdcall, dynlib: "kernel32", importc: "GetConsoleMode".}
   proc setConsoleMode(hConsoleHandle: int, dwMode: uint32): int32 {.
                       stdcall, dynlib: "kernel32", importc: "SetConsoleMode".}
-  proc getNumberOfConsoleInputEvents(hConsoleInput: int, lpcNumberOfEvents: ptr uint32): int32 {.
-                                     stdcall, dynlib: "kernel32", importc: "GetNumberOfConsoleInputEvents".}
+  type
+    KeyEventRecord = object
+      bKeyDown: int32
+      wRepeatCount: uint16
+      wVirtualKeyCode: uint16
+      wVirtualScanCode: uint16
+      uChar: uint16
+      dwControlKeyState: uint32
+    InputRecord = object
+      eventType: uint16
+      keyEvent: KeyEventRecord
+
+  proc peekConsoleInputW(hConsoleInput: int, lpBuffer: ptr InputRecord,
+                         nLength: uint32, lpNumberOfEventsRead: ptr uint32): int32 {.
+                         stdcall, dynlib: "kernel32", importc: "PeekConsoleInputW".}
   proc localFree(hMem: pointer): pointer {.stdcall, dynlib: "kernel32", importc: "LocalFree".}
 
   type
@@ -154,8 +167,15 @@ when defined(windows):
     if h == 0 or h == -1:
       return false
     sleep(20)
-    var n: uint32 = 0
-    getNumberOfConsoleInputEvents(h, addr n) != 0 and n > 0'u32
+    var recs: array[64, InputRecord]
+    var leidos: uint32 = 0
+    if peekConsoleInputW(h, addr recs[0], uint32(recs.len), addr leidos) == 0:
+      return false
+    for i in 0 ..< int(leidos):
+      if recs[i].eventType == 1'u16 and recs[i].keyEvent.bKeyDown != 0 and
+         (recs[i].keyEvent.uChar != 0'u16 or recs[i].keyEvent.wVirtualKeyCode == 0x0D'u16):
+        return true
+    false
   proc drenarParcialTTY(): string = ""
   proc reabrirTerminalEntrada(): bool =
     proc c_freopen(filename, mode: cstring, stream: File): File {.importc: "freopen", header: "<stdio.h>".}
@@ -193,9 +213,14 @@ else:
     var buf: array[4096, char]
     while true:
       var pfd = TPollfd(fd: fd, events: POLLIN, revents: 0)
-      if poll(addr pfd, 1, 5) <= 0 or (pfd.revents and POLLIN) == 0:
+      let pr = poll(addr pfd, 1, 5)
+      if pr < 0 and errno == EINTR:
+        continue
+      if pr <= 0 or (pfd.revents and POLLIN) == 0:
         break
       let n = posix.read(fd, addr buf[0], buf.len)
+      if n < 0 and errno == EINTR:
+        continue
       if n <= 0:
         break
       let ini = result.len
@@ -214,25 +239,19 @@ var anchoEstado = 0
 when defined(windows):
   var esperarAlSalir = false
 
+type GemiError = object of CatchableError
+
 proc estado(msg: string) =
   if isatty(stderr) and (msg.len > 0 or anchoEstado > 0):
-    let borrar = max(anchoEstado, msg.len)
+    let vis = runeLen(msg)
+    let borrar = max(anchoEstado, vis)
     escribirConsola(stderr, "\r" & spaces(borrar) & "\r" & msg)
     stderr.flushFile
-    anchoEstado = msg.len
+    anchoEstado = vis
 
 proc fallar(msg: string) {.noreturn.} =
   estado("")
-  escribirLinea(stderr, "Error: " & limpiar(msg))
-  when defined(windows):
-    if esperarAlSalir:
-      escribirLinea(stderr, "")
-      escribirConsola(stderr, tr("Pulsa Enter para salir...", "Press Enter to exit..."))
-      try:
-        discard leerLineaConsola()
-      except EOFError, IOError:
-        discard
-  quit 1
+  raise newException(GemiError, msg)
 
 proc rutaConfigActiva(): string =
   getConfigDir() / "gemi-cli" / "config"
@@ -323,12 +342,25 @@ proc guardarConfig(ruta, campo, valor: string) =
     except CatchableError as e:
       fallar(tr("no se pudo leer ", "could not read ") & ruta & ": " & e.msg)
   let nuevo = actualizarConfig(previo, campo, valor)
-  let tmp = ruta & ".tmp"
+  let tmp = ruta & "." & $getCurrentProcessId() & ".tmp"
   try:
-    writeFile(tmp, "")
     when defined(posix):
-      setFilePermissions(tmp, {fpUserRead, fpUserWrite})
-    writeFile(tmp, nuevo)
+      let fd = posix.open(cstring(tmp), O_WRONLY or O_CREAT or O_EXCL, Mode(0o600))
+      if fd < 0:
+        raise newException(OSError, tr("no se pudo crear archivo temporal", "could not create temp file"))
+      var escrito = 0
+      try:
+        while escrito < nuevo.len:
+          let n = posix.write(fd, unsafeAddr nuevo[escrito], nuevo.len - escrito)
+          if n < 0 and errno == EINTR:
+            continue
+          if n <= 0:
+            raise newException(OSError, tr("fallo al escribir archivo temporal", "failed writing temp file"))
+          escrito += int(n)
+      finally:
+        discard posix.close(fd)
+    else:
+      writeFile(tmp, nuevo)
     moveFile(tmp, ruta)
   except OSError as e:
     try: removeFile(tmp) except OSError: discard
@@ -453,6 +485,8 @@ proc subirArchivoResumable(ruta, mime, claveApi: string, tam: BiggestInt,
     offset += BiggestInt(n)
     if ultimo:
       respCuerpo = r.body
+  if offset < tam:
+    fallar(tr("el archivo cambió o se truncó durante la subida: ", "file changed or truncated during upload: ") & nombre)
 
   let info = extraerInfoArchivo(respCuerpo)
   if info.uri.len == 0 or info.nombre.len == 0:
@@ -466,11 +500,19 @@ proc subirArchivoResumable(ruta, mime, claveApi: string, tam: BiggestInt,
     sleep(2000)
     inc esperas
     cliente.headers = newHttpHeaders({"x-goog-api-key": claveApi})
-    let rg = cliente.get(urlFiles & info.nombre)
-    if int(rg.code) in 200 .. 299:
-      st = extraerInfoArchivo(rg.body).estado
+    try:
+      let rg = cliente.get(urlFiles & info.nombre)
+      let cod = int(rg.code)
+      if cod in 200 .. 299:
+        st = extraerInfoArchivo(rg.body).estado
+      elif not reintentable(cod):
+        fallar("File API status HTTP " & $cod & ": " & mensajeError(rg.body))
+    except CatchableError:
+      discard
   if st == "FAILED":
     fallar(tr("Gemini no pudo procesar el archivo ", "Gemini failed to process file ") & nombre)
+  if st == "PROCESSING":
+    fallar(tr("tiempo agotado procesando el archivo ", "timed out processing file ") & nombre)
   estado("")
   parteArchivoUri(mime, info.uri)
 
@@ -526,19 +568,20 @@ proc cargarArchivo(ruta, claveApi: string, total: var int, remotos: var seq[stri
     datos = readFile(ruta)
   except IOError, OSError:
     fallar(tr("no se puede leer el archivo ", "cannot read file ") & ruta)
-  total += datos.len
-  if total > maxTotal:
+  if total + datos.len > maxTotal:
     fallar(tr(
       "los adjuntos superan el total permitido (",
       "attachments exceed total allowed size (") & $maxTotal & " bytes)")
   if mimeBin.len > 0:
     if not firmaValida(mimeBin, datos):
       fallar(ruta & tr(" no parece un archivo ", " does not match signature for ") & mimeBin)
+    total += datos.len
     return parteBinaria(mimeBin, datos)
   if not esTexto(datos):
     fallar(ruta & tr(
       " es binario y su tipo no está soportado (png, jpg, webp, pdf, mp3, wav, ogg, m4a, flac, mp4, webm)",
       " is binary and its format is not supported (png, jpg, webp, pdf, mp3, wav, ogg, m4a, flac, mp4, webm)"))
+  total += datos.len
   parteTexto(tr("Archivo ", "File ") & extractFilename(ruta) & ":\n" & datos)
 
 proc mostrarModelos(activo: string) =
@@ -556,38 +599,40 @@ proc elegirModelo(excluir, titulo: string): string =
   for i, m in opciones:
     escribirLinea(stderr, "  " & $(i + 1) & ". " & m)
   escribirLinea(stderr, "  0. " & tr("Cancelar", "Cancel"))
-  escribirConsola(stderr, tr("Elige [1-", "Choose [1-") & $opciones.len &
-    tr(", 0 para salir]: ", ", 0 to cancel]: "))
-  stderr.flushFile
-  var resp = ""
-  try:
-    resp = leerLineaConsola().strip()
-  except EOFError, IOError:
-    return ""
-  if resp.len == 0 or resp == "0":
-    return ""
-  try:
-    let idx = parseInt(resp)
-    if idx in 1 .. opciones.len:
-      return opciones[idx - 1]
-  except ValueError:
-    discard
-  ""
+  while true:
+    escribirConsola(stderr, tr("Elige [1-", "Choose [1-") & $opciones.len &
+      tr(", 0 para salir]: ", ", 0 to cancel]: "))
+    stderr.flushFile
+    var resp = ""
+    try:
+      resp = leerLineaConsola().strip()
+    except EOFError, IOError:
+      return ""
+    if resp.len == 0 or resp == "0":
+      return ""
+    try:
+      let idx = parseInt(resp)
+      if idx in 1 .. opciones.len:
+        return opciones[idx - 1]
+    except ValueError:
+      discard
+    escribirLinea(stderr, tr(
+      "Opción no válida. Elige entre 1 y " & $opciones.len & ", o 0 para salir.",
+      "Invalid option. Choose 1-" & $opciones.len & ", or 0 to cancel."))
 
-proc enviar(clave, modelo, cuerpo: string,
-            enChat = false): tuple[cuerpo, modeloUsado, error: string] =
+proc enviar(clave, modelo, cuerpo: string): tuple[cuerpo, modeloUsado: string] =
   let ctx = crearContextoSsl()
   defer: destroyContext(ctx)
-  let cliente = newHttpClient(timeout = 60_000, maxRedirects = 0, sslContext = ctx)
-  defer: cliente.close()
-  cliente.headers = newHttpHeaders({
-    "Content-Type": "application/json",
-    "x-goog-api-key": clave})
   var modeloActual = modelo
   while true:
     let url = urlBase & modeloActual & ":generateContent"
     var cambiado = false
     for intento in 1 .. maxIntentos:
+      let cliente = newHttpClient(timeout = 60_000, maxRedirects = 0, sslContext = ctx)
+      defer: cliente.close()
+      cliente.headers = newHttpHeaders({
+        "Content-Type": "application/json",
+        "x-goog-api-key": clave})
       var detalle: string
       var saturado = false
       try:
@@ -596,25 +641,16 @@ proc enviar(clave, modelo, cuerpo: string,
         let codigo = int(resp.code)
         if codigo in 200 .. 299:
           estado("")
-          return (resp.body, modeloActual, "")
+          return (resp.body, modeloActual)
         detalle = "HTTP " & $codigo & ": " & mensajeError(resp.body)
         if codigo in [429, 503]:
           saturado = true
         if not reintentable(codigo):
-          if enChat:
-            estado("")
-            escribirLinea(stderr, "Error: " & limpiar(detalle))
-            return ("", modeloActual, detalle)
           fallar(detalle)
       except TimeoutError:
-        let msg = tr(
+        fallar(tr(
           "Gemini no respondió en 60 s; prueba otro modelo con -m",
-          "Gemini did not respond within 60 s; try another model with -m")
-        if enChat:
-          estado("")
-          escribirLinea(stderr, "Error: " & msg)
-          return ("", modeloActual, msg)
-        fallar(msg)
+          "Gemini did not respond within 60 s; try another model with -m"))
       except CatchableError as e:
         detalle = tr("red: ", "network: ") & e.msg
       if intento == maxIntentos:
@@ -628,18 +664,12 @@ proc enviar(clave, modelo, cuerpo: string,
             modeloActual = alt
             cambiado = true
             break
-          if enChat:
-            return ("", modeloActual, tr("consulta cancelada", "query cancelled"))
-          quit 1
-        if enChat:
-          estado("")
-          escribirLinea(stderr, "Error: " & limpiar(detalle))
-          return ("", modeloActual, detalle)
+          fallar(tr("consulta cancelada", "query cancelled"))
         fallar(detalle)
       let aviso = tr("Reintentando (", "Retrying (") & $intento & "/" & $(maxIntentos - 1) & "): " &
         limpiar(detalle)
       if isatty(stderr):
-        estado(aviso[0 .. min(aviso.high, 75)])
+        estado(recortarUtf8(aviso, 75))
       else:
         escribirLinea(stderr, aviso)
       sleep(2000 * intento)
@@ -671,12 +701,17 @@ proc construirPartes(datosStdin, claveApi: string, archivos, palabras: seq[strin
   if palabras.len > 0:
     result.add parteTexto(palabras.join(" "))
 
-proc guardarArchivoSalida(ruta, contenido: string) =
+proc guardarArchivoSalida(ruta, contenido: string, abortarSiFalla = false): bool =
   try:
     writeFile(ruta, formatearSalidaArchivo(contenido, ruta))
     escribirLinea(stderr, tr("Guardado en ", "Saved to ") & ruta)
+    true
   except CatchableError as e:
-    escribirLinea(stderr, tr("Error al guardar en ", "Error saving to ") & ruta & ": " & e.msg)
+    let msg = tr("no se pudo guardar en ", "could not save to ") & ruta & ": " & e.msg
+    if abortarSiFalla:
+      fallar(msg)
+    escribirLinea(stderr, "Error: " & msg)
+    false
 
 proc pedirRutaGuardar(arg: string): string =
   let limpio = arg.strip(chars = {' ', '\t', '"', '\''})
@@ -692,15 +727,10 @@ proc pedirRutaGuardar(arg: string): string =
   except EOFError, IOError:
     ""
 
-proc mostrarRespuesta(respuestaBruta: string, busquedaWeb: bool,
-                      enChat = false): string =
+proc mostrarRespuesta(respuestaBruta: string, busquedaWeb: bool): string =
   let (texto, motivo) = extraerTexto(respuestaBruta, enEs)
   if texto.len == 0:
-    let msg = tr("respuesta sin texto (", "empty response (") & motivo & ")"
-    if enChat:
-      escribirLinea(stderr, "Error: " & limpiar(msg))
-      return ""
-    fallar(msg)
+    fallar(tr("respuesta sin texto (", "empty response (") & motivo & ")")
   let limpio = limpiar(texto)
   if isatty(stdout):
     let cols = terminalWidth()
@@ -737,7 +767,7 @@ proc responderUnaVez(claveApi, modelo, sistema, rutaImagen, rutaSalida: string,
   defer: borrarArchivosRemotos(claveApi, remotos)
   let partes = construirPartes(datosStdin, claveApi, archivos, palabras, remotos)
   let cuerpo = armarCuerpo(partes, busquedaWeb, sistema, generarImagen = rutaImagen.len > 0)
-  let (respuestaBruta, _, _) = enviar(claveApi, modelo, cuerpo)
+  let (respuestaBruta, _) = enviar(claveApi, modelo, cuerpo)
   if rutaImagen.len > 0:
     let img = extraerImagen(respuestaBruta)
     if img.datos.len > 0:
@@ -756,7 +786,7 @@ proc responderUnaVez(claveApi, modelo, sistema, rutaImagen, rutaSalida: string,
     fallar(tr("el modelo no devolvió ninguna imagen (", "model did not return an image (") & motivo & ")")
   result = mostrarRespuesta(respuestaBruta, busquedaWeb)
   if rutaSalida.len > 0:
-    guardarArchivoSalida(rutaSalida, limpiar(result))
+    discard guardarArchivoSalida(rutaSalida, limpiar(result), abortarSiFalla = true)
 
 proc leerBloqueHastaTriple(bloque: var seq[string]) =
   while true:
@@ -870,20 +900,18 @@ proc ejecutarChat(claveApi, modeloInicial, sistema, rutaSalida: string,
   if partesIniciales.len > 0:
     turnos.add ("user", partesIniciales)
     let cuerpo = armarCuerpoChat(turnos, webActiva, sistema)
-    let (resp, usado, err) = enviar(claveApi, modeloActual, cuerpo, enChat = true)
-    modeloActual = usado
-    if err.len == 0:
-      let texto = mostrarRespuesta(resp, webActiva, enChat = true)
-      if texto.len > 0:
-        turnos.add ("model", @[parteTexto(texto)])
-        if textoInicial.len > 0:
-          historial.add "## " & tr("Tú", "You") & "\n" & textoInicial & "\n\n## Gemini\n" & limpiar(texto) & "\n"
-        else:
-          historial.add "## Gemini\n" & limpiar(texto) & "\n"
-        escribirLinea(stdout, "")
+    try:
+      let (resp, usado) = enviar(claveApi, modeloActual, cuerpo)
+      modeloActual = usado
+      let texto = mostrarRespuesta(resp, webActiva)
+      turnos.add ("model", @[parteTexto(texto)])
+      if textoInicial.len > 0:
+        historial.add "## " & tr("Tú", "You") & "\n" & textoInicial & "\n\n## Gemini\n" & limpiar(texto) & "\n"
       else:
-        discard turnos.pop()
-    else:
+        historial.add "## Gemini\n" & limpiar(texto) & "\n"
+      escribirLinea(stdout, "")
+    except GemiError as e:
+      escribirLinea(stderr, "Error: " & limpiar(e.msg))
       discard turnos.pop()
 
   while true:
@@ -906,6 +934,8 @@ proc ejecutarChat(claveApi, modeloInicial, sistema, rutaSalida: string,
         (if webActiva: tr("activada", "enabled") else: tr("desactivada", "disabled")))
       continue
     if entradaMin in ["/clear", "/limpiar"]:
+      borrarArchivosRemotos(claveApi, remotosChat)
+      remotosChat.setLen(0)
       turnos.setLen(0)
       historial.setLen(0)
       pendientesAdj.setLen(0)
@@ -936,13 +966,15 @@ proc ejecutarChat(claveApi, modeloInicial, sistema, rutaSalida: string,
         (if entradaMin.startsWith("/file"): entrada[5 .. ^1] else: entrada[2 .. ^1]).strip(chars = {' ', '\t', '"', '\''})
       if arg.len == 0:
         escribirLinea(stderr, tr("Uso: /file <ruta>", "Usage: /file <path>"))
-      elif not fileExists(arg):
-        escribirLinea(stderr, tr("Error: no existe el archivo ", "Error: file not found: ") & arg)
       else:
-        pendientesAdj.add cargarArchivo(arg, claveApi, totalAdj, remotosChat)
-        let nomCorto = nombreAdjuntoCorto(arg)
-        pendientesNombres.add nomCorto
-        escribirLinea(stderr, tr("Adjunto listo para tu próximo mensaje: ", "Attachment queued for next message: ") & nomCorto)
+        try:
+          let parte = cargarArchivo(arg, claveApi, totalAdj, remotosChat)
+          let nomCorto = nombreAdjuntoCorto(arg)
+          pendientesAdj.add parte
+          pendientesNombres.add nomCorto
+          escribirLinea(stderr, tr("Adjunto listo para tu próximo mensaje: ", "Attachment queued for next message: ") & nomCorto)
+        except GemiError as e:
+          escribirLinea(stderr, "Error: " & limpiar(e.msg))
       continue
     if entradaMin == "/save" or entradaMin == "/guardar" or
        entradaMin.startsWith("/save ") or entradaMin.startsWith("/guardar "):
@@ -952,35 +984,38 @@ proc ejecutarChat(claveApi, modeloInicial, sistema, rutaSalida: string,
       let arg = if entradaMin.startsWith("/guardar"): entrada[8 .. ^1].strip() else: entrada[5 .. ^1].strip()
       let dest = pedirRutaGuardar(arg)
       if dest.len > 0:
-        guardarArchivoSalida(dest, historial.join("\n"))
+        discard guardarArchivoSalida(dest, historial.join("\n"))
       continue
     var partes = pendientesAdj
     partes.add parteTexto(entrada)
     let nombresUsados = pendientesNombres
+    let adjBackup = pendientesAdj
     pendientesAdj.setLen(0)
     pendientesNombres.setLen(0)
     turnos.add ("user", partes)
     let cuerpo = armarCuerpoChat(turnos, webActiva, sistema)
-    let (resp, usado, err) = enviar(claveApi, modeloActual, cuerpo, enChat = true)
-    modeloActual = usado
-    if err.len > 0:
+    try:
+      let (resp, usado) = enviar(claveApi, modeloActual, cuerpo)
+      modeloActual = usado
+      let texto = mostrarRespuesta(resp, webActiva)
+      turnos.add ("model", @[parteTexto(texto)])
+      var textoHist = entrada
+      if nombresUsados.len > 0:
+        var pref = ""
+        for n in nombresUsados:
+          pref.add "[" & tr("Adjunto: ", "Attached: ") & n & "]\n"
+        textoHist = pref & textoHist
+      historial.add "## " & tr("Tú", "You") & "\n" & textoHist & "\n\n## Gemini\n" & limpiar(texto) & "\n"
+      escribirLinea(stdout, "")
+    except GemiError as e:
+      escribirLinea(stderr, "Error: " & limpiar(e.msg))
       discard turnos.pop()
-      continue
-    let texto = mostrarRespuesta(resp, webActiva, enChat = true)
-    if texto.len == 0:
-      discard turnos.pop()
-      continue
-    turnos.add ("model", @[parteTexto(texto)])
-    var textoHist = entrada
-    if nombresUsados.len > 0:
-      var pref = ""
-      for n in nombresUsados:
-        pref.add "[" & tr("Adjunto: ", "Attached: ") & n & "]\n"
-      textoHist = pref & textoHist
-    historial.add "## " & tr("Tú", "You") & "\n" & textoHist & "\n\n## Gemini\n" & limpiar(texto) & "\n"
-    escribirLinea(stdout, "")
+      pendientesAdj = adjBackup
+      pendientesNombres = nombresUsados
+      if nombresUsados.len > 0:
+        escribirLinea(stderr, tr("Adjunto(s) conservado(s) para reintentar.", "Attachment(s) kept for retry."))
   if rutaSalida.len > 0 and historial.len > 0:
-    guardarArchivoSalida(rutaSalida, historial.join("\n"))
+    discard guardarArchivoSalida(rutaSalida, historial.join("\n"), abortarSiFalla = true)
 
 proc main() =
   var modelo, nuevoModelo, sistema, rutaImagen, rutaSalida: string
@@ -1041,7 +1076,7 @@ proc main() =
         if val.len == 0:
           if isatty(stdin) and isatty(stderr):
             nuevoModelo = elegirModelo("", tr("Elige el modelo por defecto:", "Choose default model:"))
-            if nuevoModelo.len == 0: quit 1
+            if nuevoModelo.len == 0: quit 0
           else:
             fallar(tr("--set-model necesita un nombre de modelo", "--set-model requires a model name"))
         else:
@@ -1111,11 +1146,16 @@ proc main() =
     defer: borrarArchivosRemotos(claveApi, remotos)
     let partesIni = construirPartes(datosStdin, claveApi, archivos, palabras, remotos)
     var resumenIni = palabras.join(" ")
+    if archivos.len > 0:
+      var pref = ""
+      for a in archivos:
+        pref.add "[" & tr("Adjunto: ", "Attached: ") & nombreAdjuntoCorto(a) & "]\n"
+      resumenIni = pref & resumenIni
     if datosStdin.len > 0:
       let bloquePipe = tr("### Entrada (stdin)\n", "### Input (stdin)\n") & datosStdin
       resumenIni = if resumenIni.len > 0: bloquePipe & "\n\n" & resumenIni else: bloquePipe
     ejecutarChat(claveApi, modelo, sistema, rutaSalida, busquedaWeb, partesIni, resumenIni)
-    quit 0
+    return
 
   if datosStdin.len == 0 and archivos.len == 0 and palabras.len == 0 and
      modeloManual and not interactivo and rutaImagen.len == 0 and isatty(stdin):
@@ -1143,15 +1183,16 @@ proc main() =
             quit 0
           if entrada.len == 0:
             continue
-          if entrada == "/save" or entrada == "/guardar" or
-             entrada.startsWith("/save ") or entrada.startsWith("/guardar "):
+          let entradaMin = entrada.toLowerAscii()
+          if entradaMin == "/save" or entradaMin == "/guardar" or
+             entradaMin.startsWith("/save ") or entradaMin.startsWith("/guardar "):
             if historialWin.len == 0:
               escribirLinea(stderr, tr("Aún no hay respuestas para guardar.", "No responses to save yet."))
               continue
-            let arg = if entrada.startsWith("/guardar"): entrada[8 .. ^1].strip() else: entrada[5 .. ^1].strip()
+            let arg = if entradaMin.startsWith("/guardar"): entrada[8 .. ^1].strip() else: entrada[5 .. ^1].strip()
             let dest = pedirRutaGuardar(arg)
             if dest.len > 0:
-              guardarArchivoSalida(dest, historialWin.join("\n"))
+              discard guardarArchivoSalida(dest, historialWin.join("\n"))
             continue
           case entrada
           of "--help", "-h", "--comandos":
@@ -1193,15 +1234,18 @@ proc main() =
                 escribirLinea(stderr, tr("Modelo por defecto guardado (", "Default model saved (") &
                   m & tr(") en ", ") to ") & destino)
             else:
-              var claveApi = valor("GEMINI_API_KEY")
-              if claveApi.len == 0:
-                claveApi = pedirYGuardarClave(esPrimeraVez = true)
-              let modActual = modeloActivo(modelo)
-              if not modeloValido(modActual):
-                fallar(tr("nombre de modelo no válido", "invalid model name"))
-              let respTxt = responderUnaVez(claveApi, modActual, sistema, "", "", busquedaWeb, "", @[], @[entrada])
-              if respTxt.len > 0:
-                historialWin.add "## " & tr("Tú", "You") & "\n" & entrada & "\n\n## Gemini\n" & limpiar(respTxt) & "\n"
+              try:
+                var claveApi = valor("GEMINI_API_KEY")
+                if claveApi.len == 0:
+                  claveApi = pedirYGuardarClave(esPrimeraVez = true)
+                let modActual = modeloActivo(modelo)
+                if not modeloValido(modActual):
+                  fallar(tr("nombre de modelo no válido", "invalid model name"))
+                let respTxt = responderUnaVez(claveApi, modActual, sistema, "", "", busquedaWeb, "", @[], @[entrada])
+                if respTxt.len > 0:
+                  historialWin.add "## " & tr("Tú", "You") & "\n" & entrada & "\n\n## Gemini\n" & limpiar(respTxt) & "\n"
+              except GemiError as e:
+                escribirLinea(stderr, "Error: " & limpiar(e.msg))
               escribirLinea(stdout, "")
     if datosStdin.len == 0 and archivos.len == 0 and palabras.len == 0:
       escribirLinea(stderr, usoTexto())
@@ -1222,6 +1266,19 @@ proc main() =
   if pedirSalidaAlFinal and rutaSalida.len == 0 and resp.len > 0:
     let dest = if isatty(stdin): pedirRutaGuardar("") else: "gemi-chat.md"
     if dest.len > 0:
-      guardarArchivoSalida(dest, limpiar(resp))
+      discard guardarArchivoSalida(dest, limpiar(resp), abortarSiFalla = true)
 
-main()
+try:
+  main()
+except GemiError as e:
+  estado("")
+  escribirLinea(stderr, "Error: " & limpiar(e.msg))
+  when defined(windows):
+    if esperarAlSalir:
+      escribirLinea(stderr, "")
+      escribirConsola(stderr, tr("Pulsa Enter para salir...", "Press Enter to exit..."))
+      try:
+        discard leerLineaConsola()
+      except EOFError, IOError:
+        discard
+  quit 1
